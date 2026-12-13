@@ -83,6 +83,7 @@ export default async function ExpertHomePage() {
   let brief: string | null = null
   if (next && nextProfile) {
     const bits: string[] = []
+    if (next.preSessionNote) bits.push(`Patient wants to focus on: “${next.preSessionNote}”.`)
     if (nextProfile.moodWeek.length) {
       const moods = nextProfile.moodWeek.map((m) => m.mood)
       bits.push(`Mood last ${moods.length} check-ins: ${moods.join(', ')} (${nextProfile.moodTrend}).`)

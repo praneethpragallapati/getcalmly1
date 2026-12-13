@@ -485,3 +485,87 @@ export async function sendCalmAiMessage(
     return { ok: false, error: 'Could not send your message.' }
   }
 }
+
+// ── Assessments (PHQ-9 / GAD-7) ──────────────────────────────────────────────
+
+export async function submitAssessmentAction(
+  kind: 'PHQ-9' | 'GAD-7',
+  answers: number[],
+): Promise<{ ok: boolean; score?: number; label?: string }> {
+  const userId = await getSessionUserId()
+  if (!userId) return { ok: false }
+  const { submitAssessment } = await import('@/lib/assessments')
+  const res = await submitAssessment(userId, kind, answers)
+  if (!res) return { ok: false }
+  revalidatePath('/app/assessments')
+  return { ok: true, ...res }
+}
+
+// ── Safety plan ──────────────────────────────────────────────────────────────
+
+export async function saveSafetyPlan(formData: FormData): Promise<void> {
+  const userId = await getSessionUserId()
+  if (!userId) return
+  const field = (k: string) => String(formData.get(k) ?? '').trim() || null
+  await prisma.safetyPlan.upsert({
+    where: { userId },
+    update: {
+      warningSigns: field('warningSigns'),
+      copingSteps: field('copingSteps'),
+      reasons: field('reasons'),
+      contacts: field('contacts'),
+    },
+    create: {
+      userId,
+      warningSigns: field('warningSigns'),
+      copingSteps: field('copingSteps'),
+      reasons: field('reasons'),
+      contacts: field('contacts'),
+    },
+  })
+  revalidatePath('/app/safety-plan')
+}
+
+// ── Medication dose log ──────────────────────────────────────────────────────
+
+export async function logMedicationDose(formData: FormData): Promise<void> {
+  const userId = await getSessionUserId()
+  if (!userId) return
+  const medicationId = String(formData.get('medicationId') ?? '')
+  const taken = String(formData.get('taken') ?? '') === 'true'
+  if (!medicationId) return
+  // Ownership: the medication must belong to this patient.
+  const med = await prisma.medication.findFirst({ where: { id: medicationId, userId } })
+  if (!med) return
+  const day = new Date()
+  day.setUTCHours(0, 0, 0, 0)
+  await prisma.medicationLog.upsert({
+    where: { medicationId_date: { medicationId, date: day } },
+    update: { taken },
+    create: { userId, medicationId, date: day, taken },
+  })
+  revalidatePath('/app/medications')
+}
+
+// ── Breathing exercise completion ────────────────────────────────────────────
+
+/** Finishing a guided breathing session auto-completes an open BREATHING task. */
+export async function completeBreathingTask(): Promise<{ ok: boolean; completed?: string }> {
+  const userId = await getSessionUserId()
+  if (!userId) return { ok: false }
+  const { isDoneForPeriod } = await import('@/lib/taskRecurrence')
+  const open = await prisma.task.findMany({
+    where: { userId, type: 'BREATHING' },
+    orderBy: { createdAt: 'desc' },
+  })
+  const now = Date.now()
+  const target = open.find(
+    (t) =>
+      !isDoneForPeriod(t.completedAt, t.frequency) &&
+      (!t.dueDate || t.dueDate.getTime() >= now),
+  )
+  if (!target) return { ok: true }
+  await prisma.task.update({ where: { id: target.id }, data: { completedAt: new Date() } })
+  revalidatePath('/app')
+  return { ok: true, completed: target.title }
+}

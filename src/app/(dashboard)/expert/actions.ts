@@ -163,6 +163,24 @@ export async function blockDate(formData: FormData): Promise<void> {
   revalidatePath('/expert/availability')
 }
 
+/** Vacation mode: block every date in a range (inclusive), capped at 60 days. */
+export async function blockDateRange(formData: FormData): Promise<void> {
+  const ctx = await getTherapistContext()
+  if (!ctx) return
+  const fromRaw = String(formData.get('from') ?? '')
+  const toRaw = String(formData.get('to') ?? '')
+  if (!fromRaw || !toRaw) return
+  const from = new Date(fromRaw)
+  const to = new Date(toRaw)
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return
+  const DAY = 24 * 60 * 60 * 1000
+  const days = Math.min(Math.floor((to.getTime() - from.getTime()) / DAY) + 1, 60)
+  for (let i = 0; i < days; i++) {
+    await addAvailabilityException(ctx.therapistProfileId, new Date(from.getTime() + i * DAY), { fullDayOff: true })
+  }
+  revalidatePath('/expert/availability')
+}
+
 export async function unblockDate(formData: FormData): Promise<void> {
   const ctx = await getTherapistContext()
   if (!ctx) return

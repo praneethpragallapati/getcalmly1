@@ -1,9 +1,10 @@
 import { notFound, redirect } from 'next/navigation'
-import { AlertTriangle, Flame, Check, Sparkles, Pill, FileText, Send } from 'lucide-react'
+import { AlertTriangle, Flame, Check, Sparkles, Pill, FileText, Send, ClipboardCheck, History } from 'lucide-react'
 import {
   getTherapistContext, getExpertPatientProfile, getPatientWeeklyInsight, getRiskNotifications,
-  superviseeOwningPatient,
+  getPatientTimeline, superviseeOwningPatient,
 } from '@/lib/expert'
+import { getAssessmentHistory } from '@/lib/assessments'
 import { getFormLibrary, getPatientFormsForExpert } from '@/lib/forms'
 import { getWeeklyProgress } from '@/lib/dashboard'
 import { toggleMedication, sendFormToPatient, resolveAlert } from '../../actions'
@@ -47,12 +48,14 @@ export default async function ExpertPatientPage({ params }: { params: Promise<{ 
   }
   if (!p) notFound()
 
-  const [weekly, weeklyInsight, formLibrary, sentForms, allRisk] = await Promise.all([
+  const [weekly, weeklyInsight, formLibrary, sentForms, allRisk, assessments, timeline] = await Promise.all([
     getWeeklyProgress(id),
     getPatientWeeklyInsight(id),
     getFormLibrary(),
     getPatientFormsForExpert(effectiveTherapistId, id),
     getRiskNotifications(effectiveTherapistId),
+    getAssessmentHistory(id),
+    getPatientTimeline(id),
   ])
   const patientAlerts = allRisk.filter((r) => r.patientId === id)
 
@@ -154,6 +157,40 @@ export default async function ExpertPatientPage({ params }: { params: Promise<{ 
           <div className="section-title">{p.highStakeChatCount}</div>
         </div>
       </div>
+
+      {assessments.length > 0 && (
+        <div className="card">
+          <div className="section-title" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <ClipboardCheck size={16} /> Assessment scores
+          </div>
+          <div className="grid-2" style={{ gap: 14 }}>
+            {(['PHQ-9', 'GAD-7'] as const).map((scale) => {
+              const rows = assessments.filter((a) => a.scale === scale)
+              if (!rows.length) return <div key={scale} className="muted">No {scale} yet.</div>
+              const latest = rows[0]
+              const prev = rows[1]
+              const delta = prev ? latest.score - prev.score : null
+              return (
+                <div key={scale}>
+                  <div className="eyebrow" style={{ marginBottom: 4 }}>{scale}</div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                    <span style={{ fontFamily: 'var(--font-display)', fontWeight: 900, fontSize: 28 }}>{latest.score}</span>
+                    <span style={{ fontSize: 13.5 }}>{latest.label}</span>
+                    {delta !== null && delta !== 0 && (
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: delta < 0 ? 'var(--c-green)' : 'var(--c-coral)' }}>
+                        {delta < 0 ? '▼' : '▲'} {Math.abs(delta)} vs last
+                      </span>
+                    )}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                    {rows.slice(0, 5).map((r) => `${r.score} (${r.dateLabel})`).join(' · ')}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid-2">
         <div className="card">
@@ -352,6 +389,12 @@ export default async function ExpertPatientPage({ params }: { params: Promise<{ 
                 {s.dateLabel} <span className="muted" style={{ fontWeight: 400 }}>· {s.status}</span>
               </div>
               {s.summary && <div className="pattern-sub" style={{ marginBottom: 8 }}>{s.summary}</div>}
+              {s.summary && (
+                <div className="muted" style={{ fontSize: 12, marginBottom: 8, padding: '8px 10px', borderLeft: '3px solid var(--c-coral)', background: 'var(--c-coral-pale)', borderRadius: 6 }}>
+                  <strong>Patient sees:</strong>{' '}
+                  {s.synthesized ?? 'Recap pending — it generates right after the note is saved.'}
+                </div>
+              )}
               {!supervisorView && (
               <div style={{ maxWidth: 520, marginTop: 6 }}>
                 <SessionNoteForm
@@ -365,6 +408,36 @@ export default async function ExpertPatientPage({ params }: { params: Promise<{ 
             </div>
           </div>
         ))}
+      </div>
+
+      {/* Patient timeline */}
+      <div className="card">
+        <div className="section-title" style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <History size={16} /> Timeline
+        </div>
+        {timeline.length === 0 && <p className="muted">Nothing recorded yet.</p>}
+        <div>
+          {timeline.map((e, i) => (
+            <div key={i} style={{ display: 'flex', gap: 12, padding: '8px 0', borderBottom: '1px solid rgba(28,43,58,.06)' }}>
+              <span className="muted" style={{ width: 62, flexShrink: 0, fontSize: 12, paddingTop: 1 }}>{e.dateLabel}</span>
+              <span
+                style={{
+                  width: 8, height: 8, borderRadius: '50%', marginTop: 5, flexShrink: 0,
+                  background:
+                    e.kind === 'alert' ? 'var(--c-coral)'
+                    : e.kind === 'assessment' ? 'var(--c-purple, #6D5BD0)'
+                    : e.kind === 'medication' ? 'var(--c-gold)'
+                    : e.kind === 'task_done' ? 'var(--c-green)'
+                    : 'rgba(28,43,58,.25)',
+                }}
+              />
+              <div style={{ fontSize: 13 }}>
+                {e.title}
+                {e.detail && <span className="muted" style={{ fontSize: 12 }}> · {e.detail}</span>}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )

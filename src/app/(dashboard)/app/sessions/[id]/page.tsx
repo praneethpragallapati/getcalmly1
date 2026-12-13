@@ -43,6 +43,10 @@ export default async function SessionDetailPage({ params }: PageProps<'/app/sess
                 <p style={{ fontSize: 14, color: 'var(--c-gray-d)', lineHeight: 1.65, marginTop: 12 }}>
                   {s.summary}
                 </p>
+              ) : s.recapPending ? (
+                <p className="muted" style={{ marginTop: 12 }}>
+                  Your therapist&apos;s note is in — your recap is being prepared and will appear here shortly.
+                </p>
               ) : (
                 <p className="muted" style={{ marginTop: 12 }}>
                   Your expert hasn’t added a summary for this session yet.

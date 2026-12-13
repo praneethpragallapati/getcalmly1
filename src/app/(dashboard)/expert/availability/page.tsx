@@ -8,7 +8,7 @@ import {
   SLOT_GROUP_KEYS,
   DAY_LABELS,
 } from '@/lib/expert'
-import { saveAvailability, blockDate, unblockDate } from '../actions'
+import { saveAvailability, blockDate, blockDateRange, unblockDate } from '../actions'
 
 function hourLabel(h: number): string {
   const ampm = h < 12 ? 'AM' : 'PM'
@@ -126,6 +126,22 @@ export default async function AvailabilityPage() {
             ))}
           </div>
         </form>
+
+        <div style={{ borderTop: '1px solid rgba(28,43,58,.08)', margin: '4px 0 14px', paddingTop: 14 }}>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>Vacation mode</div>
+          <p className="muted" style={{ marginBottom: 10, fontSize: 13 }}>
+            Going away? Block a whole date range at once (up to 60 days). Each day shows below and can be
+            unblocked individually if plans change.
+          </p>
+          <form action={blockDateRange} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input className="entry-input" type="date" name="from" required style={{ maxWidth: 180 }} />
+            <span className="muted" style={{ fontSize: 13 }}>to</span>
+            <input className="entry-input" type="date" name="to" required style={{ maxWidth: 180 }} />
+            <button type="submit" className="btn btn-primary btn-sm">
+              <CalendarOff size={14} /> Block range
+            </button>
+          </form>
+        </div>
 
         {exceptions.length === 0 && <p className="muted">No upcoming days blocked.</p>}
         {exceptions.map((ex) => (

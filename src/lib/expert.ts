@@ -60,7 +60,7 @@ export type ExpertPatientProfile = {
   moodWeek: { date: string; mood: number }[]
   sessionNotes: { date: string; raw: string; synthesized?: string }[]
   /** The patient's sessions with this therapist, for writing/editing notes. */
-  sessions: { id: string; dateLabel: string; status: string; isPast: boolean; summary: string | null }[]
+  sessions: { id: string; dateLabel: string; status: string; isPast: boolean; summary: string | null; synthesized: string | null }[]
   sessionsDone: number
   sessionsTotal: number
   sessionsRemaining: number
@@ -236,8 +236,18 @@ export async function getExpertPatientProfile(
   const isoDate = (d: Date) => d.toISOString().slice(0, 10)
   const now = Date.now()
   const taskCompletionPct = tasks.length ? Math.round((tasks.filter((t) => t.completedAt).length / tasks.length) * 100) : 0
-  // Proxy: no daily dose log exists yet, so compliance is approximated from active vs total prescriptions.
-  const medicationCompliancePct = meds.length ? Math.round((meds.filter((m) => m.active).length / meds.length) * 100) : 0
+  // Compliance from the daily dose log (last 30 days) when the patient logs
+  // doses; falls back to the active-vs-prescribed proxy when no logs exist.
+  const monthAgo = new Date(now - 30 * 24 * 60 * 60 * 1000)
+  const doseLogs = await prisma.medicationLog.findMany({
+    where: { userId: patientId, date: { gte: monthAgo } },
+    select: { taken: true },
+  })
+  const medicationCompliancePct = doseLogs.length
+    ? Math.round((doseLogs.filter((l) => l.taken).length / doseLogs.length) * 100)
+    : meds.length
+      ? Math.round((meds.filter((m) => m.active).length / meds.length) * 100)
+      : 0
 
   return {
     patientId,
@@ -251,6 +261,7 @@ export async function getExpertPatientProfile(
     sessionNotes: appts.map((a) => ({
       date: isoDate(a.scheduledAt),
       raw: a.summary ?? a.preSessionNote ?? '',
+      synthesized: a.summarySynth ?? undefined,
     })),
     sessions: allAppts.map((a) => ({
       id: a.id,
@@ -264,6 +275,7 @@ export async function getExpertPatientProfile(
       status: a.status,
       isPast: a.scheduledAt.getTime() < now,
       summary: a.summary ?? null,
+      synthesized: a.summarySynth ?? null,
     })),
     sessionsDone: sub?.sessionsUsed ?? 0,
     sessionsTotal: sub?.sessionsTotal ?? 0,
@@ -316,7 +328,12 @@ export async function getRiskNotifications(therapistProfileId: string): Promise<
     kind: 'crisis',
     patientId: a.userId,
     patientName: a.patientName ?? nameOf(a.userId),
-    message: a.label === 'CRISIS' ? 'Crisis-flagged chat message' : 'Distress-flagged chat message',
+    message:
+      a.label === 'CRISIS'
+        ? 'Crisis-flagged chat message'
+        : a.label === 'ASSESSMENT'
+          ? 'Assessment score needs review'
+          : 'Distress-flagged chat message',
     detail: a.handoffNote,
     createdAt: a.createdAt,
     resolved: a.resolved,
@@ -367,6 +384,8 @@ export type ScheduleAppointment = {
   meetLink: string | null
   hasSummary: boolean
   isPast: boolean
+  /** The patient's own pre-session note ("what I want to focus on"). */
+  preSessionNote: string | null
 }
 
 /** Every appointment on this therapist's calendar, most recent first. */
@@ -389,6 +408,7 @@ export async function getTherapistSchedule(therapistProfileId: string): Promise<
     meetLink: r.meetLink,
     hasSummary: Boolean(r.summary),
     isPast: r.scheduledAt.getTime() < now,
+    preSessionNote: r.preSessionNote,
   }))
 }
 
@@ -433,6 +453,18 @@ export async function writeSessionSummary(
     where: { id: appointmentId },
     data: { summary, status: 'COMPLETED' },
   })
+  // Feed the note through the synthesizer: the doctor keeps both versions,
+  // the patient only ever sees the synthesized recap. Best-effort — a failed
+  // LLM call just leaves the recap pending.
+  try {
+    const { synthesize } = await import('@/lib/ai/synthesizer')
+    const synth = await synthesize(summary, 'session_note')
+    if (synth) {
+      await prisma.appointment.update({ where: { id: appointmentId }, data: { summarySynth: synth } })
+    }
+  } catch {
+    // recap stays pending
+  }
   return true
 }
 
@@ -1003,4 +1035,47 @@ export async function getPatientWeeklyInsight(
     select: { title: true, body: true },
   })
   return row ? { title: row.title, body: row.body } : null
+}
+
+// ── Patient timeline (expert view) ───────────────────────────────────────────
+export type TimelineEvent = { at: Date; dateLabel: string; kind: string; title: string; detail?: string }
+
+/** Chronological stream of a patient's care events, newest first (capped). */
+export async function getPatientTimeline(patientId: string): Promise<TimelineEvent[]> {
+  const [appts, tasks, meds, alerts, scores] = await Promise.all([
+    prisma.appointment.findMany({ where: { patientId }, orderBy: { scheduledAt: 'desc' }, take: 10 }),
+    prisma.task.findMany({ where: { userId: patientId }, orderBy: { createdAt: 'desc' }, take: 10 }),
+    prisma.medication.findMany({ where: { userId: patientId }, orderBy: { createdAt: 'desc' }, take: 5 }),
+    prisma.crisisAlert.findMany({ where: { userId: patientId }, orderBy: { createdAt: 'desc' }, take: 5 }),
+    prisma.assessmentScore.findMany({ where: { userId: patientId }, orderBy: { recordedAt: 'desc' }, take: 6 }),
+  ])
+  const label = (d: Date) => d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  const events: TimelineEvent[] = []
+  for (const a of appts) {
+    events.push({
+      at: a.scheduledAt,
+      dateLabel: label(a.scheduledAt),
+      kind: 'session',
+      title: `Session ${a.status.toLowerCase()}`,
+      detail: a.summary ? 'Note on record' : a.scheduledAt.getTime() < Date.now() ? 'Note pending' : undefined,
+    })
+  }
+  for (const t of tasks) {
+    events.push({ at: t.createdAt, dateLabel: label(t.createdAt), kind: 'task', title: `Task assigned: ${t.title}` })
+    if (t.completedAt)
+      events.push({ at: t.completedAt, dateLabel: label(t.completedAt), kind: 'task_done', title: `Task completed: ${t.title}` })
+  }
+  for (const m of meds)
+    events.push({ at: m.createdAt, dateLabel: label(m.createdAt), kind: 'medication', title: `Prescribed ${m.name}${m.dosage ? ` ${m.dosage}` : ''}` })
+  for (const c of alerts)
+    events.push({
+      at: c.createdAt,
+      dateLabel: label(c.createdAt),
+      kind: 'alert',
+      title: c.label === 'ASSESSMENT' ? 'Assessment alert raised' : 'Chat flagged for review',
+      detail: c.resolved ? 'Resolved' : 'Open',
+    })
+  for (const sc of scores)
+    events.push({ at: sc.recordedAt, dateLabel: label(sc.recordedAt), kind: 'assessment', title: `${sc.scale}: ${sc.score} (${sc.label ?? ''})` })
+  return events.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 20)
 }

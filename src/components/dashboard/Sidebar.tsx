@@ -13,6 +13,9 @@ import {
   Pill,
   FileText,
   Settings,
+  Wind,
+  ClipboardCheck,
+  LifeBuoy,
 } from 'lucide-react'
 
 type Item = { href: string; label: string; icon: typeof Home; badge?: string }
@@ -24,6 +27,7 @@ const GROUPS: { heading: string; items: Item[] }[] = [
       { href: '/app', label: 'Home', icon: Home },
       { href: '/app/calm-ai', label: 'Talk to Calm AI', icon: Sparkles, badge: 'New' },
       { href: '/app/journal', label: 'Journal', icon: BookOpen },
+      { href: '/app/breathe', label: 'Breathe', icon: Wind },
     ],
   },
   {
@@ -31,6 +35,7 @@ const GROUPS: { heading: string; items: Item[] }[] = [
     items: [
       { href: '/app/therapist', label: 'My Therapist', icon: Stethoscope },
       { href: '/app/sessions', label: 'Sessions', icon: CalendarDays, badge: '1 today' },
+      { href: '/app/assessments', label: 'Assessments', icon: ClipboardCheck },
       { href: '/app/forms', label: 'Forms', icon: FileText },
       { href: '/app/community', label: 'Community', icon: Users },
     ],
@@ -40,6 +45,7 @@ const GROUPS: { heading: string; items: Item[] }[] = [
     items: [
       { href: '/app/progress', label: 'My Progress', icon: LineChart },
       { href: '/app/medications', label: 'Medications', icon: Pill },
+      { href: '/app/safety-plan', label: 'Safety plan', icon: LifeBuoy },
       { href: '/app/settings', label: 'Settings', icon: Settings },
     ],
   },

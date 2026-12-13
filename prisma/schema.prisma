@@ -205,6 +205,8 @@ model User {
   tasks               Task[]
   medications         Medication[]
   privacySettings     PrivacySettings?
+  safetyPlan          SafetyPlan?
+  medicationLogs      MedicationLog[]
   aiProfile           AiProfile?
   aiInsights          AiInsight[]
   calmAiMessages      CalmAiMessage[]
@@ -425,6 +427,9 @@ model Appointment {
   // Notes the patient prepares before the session, shared with the expert (#9).
   preSessionNote String?           @db.Text
   // Clinician's post-session summary the patient can read back later (#3).
+  // Patient-facing recap: the synthesizer's warm summary of `summary`.
+  // The raw clinical note stays doctor-only; patients see only this.
+  summarySynth   String?   @db.Text
   summary        String?           @db.Text
   createdAt      DateTime          @default(now())
 
@@ -495,6 +500,7 @@ model Medication {
   frequency    String? // e.g. "Once daily"
   // Times of day to take it, free-form (e.g. ["Morning", "Night"]).
   times        String[]
+  logs         MedicationLog[]
   prescribedBy String? // doctor name, patient- or doctor-entered
   notes        String?   @db.Text
   // How many days the course should be taken for (drives quantity for delivery).
@@ -676,6 +682,35 @@ model AssessmentScore {
   recordedAt DateTime @default(now())
 
   @@index([userId, recordedAt])
+}
+
+// The patient's personal safety plan (crisis plan): early warning signs,
+// coping steps, reasons to stay, and people to call. One per user.
+model SafetyPlan {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  warningSigns String?  @db.Text
+  copingSteps  String?  @db.Text
+  reasons      String?  @db.Text
+  contacts     String?  @db.Text
+  updatedAt    DateTime @updatedAt
+}
+
+// One row per medication per calendar day: taken or skipped. Feeds the
+// patient's adherence view and the expert's compliance percentage.
+model MedicationLog {
+  id           String     @id @default(cuid())
+  userId       String
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medicationId String
+  medication   Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  date         DateTime // midnight (UTC) of the dose day
+  taken        Boolean
+  createdAt    DateTime   @default(now())
+
+  @@unique([medicationId, date])
+  @@index([userId, date])
 }
 
 // A crisis hand-off record. When the chat pipeline routes a turn as high-stake it

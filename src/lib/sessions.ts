@@ -21,7 +21,10 @@ export type SessionDetail = {
   tags: string[]
   roomId: string
   preSessionNote: string
+  /** Patient-facing recap (synthesized). The raw clinical note is never sent here. */
   summary: string | null
+  /** The note exists but its patient recap hasn't been generated yet. */
+  recapPending: boolean
   isPast: boolean
   /** True a short while before the start time through the end of the session. */
   joinable: boolean
@@ -94,7 +97,7 @@ export async function getSessionsView(): Promise<SessionsView> {
               ? 'COMPLETED'
               : 'UPCOMING',
         sessionNo: n,
-        hasSummary: Boolean(r.summary),
+        hasSummary: Boolean(r.summarySynth ?? r.summary),
       }
       if (r.status === 'COMPLETED' || r.scheduledAt.getTime() < now) past.push(ds)
       else upcoming.push(ds)
@@ -131,6 +134,7 @@ function demoDetail(id: string): SessionDetail | null {
     tags: s.tags ?? [],
     roomId: s.id,
     preSessionNote: '',
+    recapPending: false,
     summary:
       s.status === 'COMPLETED'
         ? 'You explored the Sunday-night work spiral and practised reframing it. Homework: notice one catastrophic thought and write the kinder version next to it.'
@@ -163,7 +167,8 @@ export async function getSessionDetail(id: string): Promise<SessionDetail | null
       tags: [],
       roomId: r.roomId ?? r.id,
       preSessionNote: r.preSessionNote ?? '',
-      summary: r.summary,
+      summary: r.summarySynth,
+      recapPending: Boolean(r.summary && !r.summarySynth),
       isPast,
       joinable: !isPast && joinableNow(r.scheduledAt, r.durationMins),
     }
